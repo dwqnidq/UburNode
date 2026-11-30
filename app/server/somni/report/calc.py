@@ -517,6 +517,8 @@ OUT_BED_HOLD_MIN_SAMPLES = 12
 OUT_BED_GAP_TOL_MS = 10_000
 OUT_BED_DIST_JUMP_CM = 50
 _SLEEP_STAGE_CODES = frozenset({STAGE_LIGHT, STAGE_DEEP, STAGE_REM})
+_EFFICIENCY_MARGIN_MS = 10 * 60_000
+_EFFICIENCY_SLEEP_PLUS_MS = 15 * 60_000
 
 
 def last_sleep_segment_end_ms(segments: list[dict[str, Any]]) -> int:
@@ -633,6 +635,36 @@ def out_bed_ts_ms(samples: list[dict[str, Any]], t_off: int) -> int:
     return as_ms(samples[-1].get("ts"))
 
 
+def _sleep_stage_duration_ms(segments: list[dict[str, Any]]) -> int:
+    total = 0
+    for seg in segments:
+        if as_int(seg.get("stage")) not in _SLEEP_STAGE_CODES:
+            continue
+        duration = as_ms(seg.get("duration_ms"))
+        if duration > 0:
+            total += duration
+    return total
+
+
+def in_bed_ms_for_efficiency(on_bed: Any, segments: list[dict[str, Any]]) -> int:
+    """睡眠效率的在床分母。
+
+    各段在床之和已经不短于睡眠时，沿用原来的断档补齐。
+    在床短于睡眠时仍先走原来的补齐；补齐后必须比睡眠多出 10 分钟以上才采用。
+    否则改用第一条 on_bed 的开始到最后一条的结束。这段跨度仍短于睡眠时，用睡眠时长加 15 分钟。
+    """
+    sleep_ms = _sleep_stage_duration_ms(segments)
+    raw_ms = on_bed_duration_ms(on_bed)
+    padded_ms = on_bed_duration_ms_for_efficiency(on_bed, segments)
+    if raw_ms >= sleep_ms or padded_ms > sleep_ms + _EFFICIENCY_MARGIN_MS:
+        return padded_ms
+    start, end = on_bed_bounds(on_bed)
+    span_ms = end - start if start > 0 and end > start else 0
+    if span_ms < sleep_ms:
+        return sleep_ms + _EFFICIENCY_SLEEP_PLUS_MS
+    return span_ms
+
+
 def sleep_quality_from_session(
     on_bed: Any,
     segments: list[dict[str, Any]],
@@ -644,7 +676,7 @@ def sleep_quality_from_session(
     # on_bed 末段早于分期末尾时（在床检测断档），离床时间对齐分期末尾，与效率补齐一致
     leave_bed_ms = max(bed_to, stage_end) if stage_end > 0 else bed_to
     structure = sleep_structure_from_segments(on_bed, segments)
-    tib = ms_to_minutes(on_bed_duration_ms_for_efficiency(on_bed, segments))
+    tib = ms_to_minutes(in_bed_ms_for_efficiency(on_bed, segments))
     sleep_min = int(structure["total_minutes"])
     efficiency = math.floor(sleep_min / tib * 100) if tib > 0 else 0
 

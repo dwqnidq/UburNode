@@ -511,7 +511,7 @@ def test_wake_to_leave_bed_uses_document_out_bed_time() -> None:
 
 
 def test_sleep_efficiency_pads_on_bed_when_shorter_than_stage_timeline() -> None:
-    """on_bed 时长短于阶段合计，且末段结束晚于最后一条 on_bed.to 时，把差额补进在床时长。"""
+    """原补齐只多出 2 分钟，不足 10 分钟，且 on_bed 首尾跨度仍短于睡眠，在床改用睡眠加 15 分钟。"""
     bed_from = 1_000_000
     on_bed_ms = 10 * 60_000
     on_bed = [
@@ -539,10 +539,102 @@ def test_sleep_efficiency_pads_on_bed_when_shorter_than_stage_timeline() -> None
         },
     ]
     quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
-    assert quality["time_in_bed_minutes"] == 14
-    assert quality["sleep_efficiency"] == 85  # TST 12 / TIB 14
+    assert quality["time_in_bed_minutes"] == 27  # TST 12 + 15
+    assert quality["sleep_efficiency"] == 44  # TST 12 / TIB 27
     # on_bed.to=00:26，分期末尾=00:30 → wake_up 对齐分期末尾
     assert quality["wake_up_time"] == "00:30"
+
+
+def test_sleep_efficiency_keeps_pad_when_in_bed_exceeds_sleep_by_more_than_ten_minutes() -> None:
+    """原补齐后的在床比睡眠多出 10 分钟以上时，继续用补齐结果。"""
+    bed_from = 1_000_000
+    minute = 60_000
+    on_bed = [{"from": bed_from, "to": bed_from + 8 * minute, "duration_ms": 8 * minute}]
+    segments = [
+        {
+            "stage": STAGE_AWAKE,
+            "stage_name": "AWAKE",
+            "duration_ms": 12 * minute,
+            "start_ts_ms": bed_from,
+        },
+        {
+            "stage": STAGE_LIGHT,
+            "stage_name": "LIGHT",
+            "duration_ms": 10 * minute,
+            "start_ts_ms": bed_from + 12 * minute,
+        },
+    ]
+    quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
+    assert quality["time_in_bed_minutes"] == 22
+    assert quality["sleep_efficiency"] == 45  # TST 10 / TIB 22
+
+
+def test_sleep_efficiency_uses_on_bed_span_when_pad_still_within_ten_minutes() -> None:
+    """原补齐补不动，且在床仍短于睡眠时，用第一条开始到最后一条结束。"""
+    bed_from = 1_000_000
+    minute = 60_000
+    on_bed = [
+        {"from": bed_from, "to": bed_from + 10 * minute, "duration_ms": 10 * minute},
+        {
+            "from": bed_from + 70 * minute,
+            "to": bed_from + 80 * minute,
+            "duration_ms": 10 * minute,
+        },
+    ]
+    segments = [
+        {
+            "stage": STAGE_LIGHT,
+            "stage_name": "LIGHT",
+            "duration_ms": 60 * minute,
+            "start_ts_ms": bed_from,
+        }
+    ]
+    quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
+    assert quality["time_in_bed_minutes"] == 80
+    assert quality["sleep_efficiency"] == 75  # TST 60 / TIB 80
+
+
+def test_sleep_efficiency_uses_sleep_plus_fifteen_when_span_still_shorter() -> None:
+    """首尾跨度仍短于睡眠时，在床用睡眠时长加 15 分钟。"""
+    bed_from = 1_000_000
+    minute = 60_000
+    on_bed = [{"from": bed_from, "to": bed_from + 10 * minute, "duration_ms": 10 * minute}]
+    segments = [
+        {
+            "stage": STAGE_LIGHT,
+            "stage_name": "LIGHT",
+            "duration_ms": 30 * minute,
+            "start_ts_ms": bed_from,
+        }
+    ]
+    quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
+    assert quality["time_in_bed_minutes"] == 45
+    assert quality["sleep_efficiency"] == 66  # TST 30 / TIB 45
+
+
+def test_sleep_efficiency_does_not_replace_in_bed_when_already_at_least_sleep() -> None:
+    """各段在床之和已经不短于睡眠时，不改用首尾跨度。"""
+    bed_from = 1_000_000
+    minute = 60_000
+    on_bed = [
+        {"from": bed_from, "to": bed_from + 6 * minute, "duration_ms": 6 * minute},
+        {
+            "from": bed_from + 20 * minute,
+            "to": bed_from + 26 * minute,
+            "duration_ms": 6 * minute,
+        },
+    ]
+    segments = [
+        {
+            "stage": STAGE_LIGHT,
+            "stage_name": "LIGHT",
+            "duration_ms": 10 * minute,
+            "start_ts_ms": bed_from + 8 * minute,
+        }
+    ]
+    quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
+    assert quality["time_in_bed_minutes"] == 12
+    assert quality["sleep_efficiency"] == 83  # TST 10 / TIB 12
 
 
 def test_wake_up_time_pads_when_on_bed_ends_before_stages() -> None:
@@ -576,6 +668,36 @@ def test_wake_up_time_pads_when_on_bed_ends_before_stages() -> None:
     assert quality["bedtime"] == "23:10"
     assert quality["wake_up_time"] == "08:20"
     assert quality["wake_to_leave_bed_minutes"] == 0
+
+
+def test_sleep_efficiency_exact_ten_minute_margin_is_not_enough() -> None:
+    """补齐后刚好比睡眠多 10 分钟不算通过，改用 on_bed 首尾跨度。"""
+    bed_from = 1_000_000
+    minute = 60_000
+    on_bed = [
+        {
+            "from": bed_from,
+            "to": bed_from + 20 * minute,
+            "duration_ms": 10 * minute,
+        }
+    ]
+    segments = [
+        {
+            "stage": STAGE_LIGHT,
+            "stage_name": "LIGHT",
+            "duration_ms": 20 * minute,
+            "start_ts_ms": bed_from,
+        },
+        {
+            "stage": STAGE_AWAKE,
+            "stage_name": "AWAKE",
+            "duration_ms": 10 * minute,
+            "start_ts_ms": bed_from + 20 * minute,
+        },
+    ]
+    quality = sleep_quality_from_session(on_bed, segments, timezone_name="UTC")
+    assert quality["time_in_bed_minutes"] == 20
+    assert quality["sleep_efficiency"] == 100  # 跨度 20 不小于睡眠 20
 
 
 def test_sleep_efficiency_does_not_pad_when_stage_ends_before_on_bed() -> None:
