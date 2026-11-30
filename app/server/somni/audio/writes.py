@@ -302,6 +302,16 @@ async def _create_one(service: Any, fields: dict[str, Any]) -> str:
     language = str(fields.get("language") or "").strip().lower()
     if not language:
         raise ValueError("language 不能为空")
+    origin_file_name = str(fields.get("origin_file_name") or "").strip()
+    if "origin_file_name" in fields:
+        if origin_file_name:
+            fields["origin_file_name"] = origin_file_name
+        else:
+            fields.pop("origin_file_name", None)
+    if origin_file_name:
+        existing = await service._materials().find_one({"origin_file_name": origin_file_name})
+        if existing:
+            raise ValueError(f"原文件名已存在：{origin_file_name}")
     now = utc_now()
     material = {**_CREATE_MATERIAL_DEFAULTS, **_pick(fields, _MATERIAL_FIELDS, _TAG_FIELDS)}
     material["created_at"] = now

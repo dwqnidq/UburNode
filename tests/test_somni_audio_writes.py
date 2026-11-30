@@ -57,7 +57,13 @@ def _writer() -> SimpleNamespace:
     )
     encoder = SimpleNamespace(encode_one=AsyncMock(return_value=[0.2, 0.4]))
     collection = MagicMock()
-    collection.find_one = AsyncMock(return_value={"_id": ObjectId(), "status": True})
+
+    async def _find_one(query: dict, *_args: object, **_kwargs: object) -> dict | None:
+        if query.get("origin_file_name"):
+            return None
+        return {"_id": ObjectId(), "status": True}
+
+    collection.find_one = AsyncMock(side_effect=_find_one)
     collection.replace_one = AsyncMock()
     collection.delete_one = AsyncMock(return_value=SimpleNamespace(deleted_count=1))
     collection.insert_one = AsyncMock(return_value=SimpleNamespace(inserted_id=ObjectId()))
@@ -223,6 +229,104 @@ async def test_create_audios_returns_each_item_and_indexes_chinese_vector(monkey
     assert service._encoder.encode_one.await_args.kwargs["language"] == "zh"
     clear_cache.assert_awaited_once()
     service._retrieval.clear_sleep_stage_cache.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_rejects_existing_origin_file_name_without_id() -> None:
+    """库里已有相同原文件名时拒绝创建，且失败回包不带落库 ID。"""
+    service = _bind(_writer())
+    service.collection.find_one = AsyncMock(
+        return_value={"_id": ObjectId(), "origin_file_name": "rain.mp3"}
+    )
+
+    results = await create_audios(
+        service,
+        [
+            {
+                "audio_name": "雨声",
+                "language": "zh",
+                "audio_url": "https://cdn.example/a.mp3",
+                "origin_file_name": "rain.mp3",
+            }
+        ],
+    )
+
+    assert results[0]["ok"] is False
+    assert results[0]["id"] == ""
+    assert results[0]["message"] == "原文件名已存在：rain.mp3"
+    service.collection.insert_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_rejects_duplicate_origin_file_name_in_the_same_batch() -> None:
+    """同一批里后出现的相同原文件名不再插入。"""
+    service = _bind(_writer())
+    stored: list[dict] = []
+
+    async def find_one(query: dict) -> dict | None:
+        name = query.get("origin_file_name")
+        if not name:
+            return {"_id": ObjectId(), "status": True}
+        for doc in stored:
+            if doc.get("origin_file_name") == name:
+                return doc
+        return None
+
+    async def insert_one(doc: dict) -> SimpleNamespace:
+        stored.append(doc)
+        return SimpleNamespace(inserted_id=doc["_id"])
+
+    service.collection.find_one = AsyncMock(side_effect=find_one)
+    service.collection.insert_one = AsyncMock(side_effect=insert_one)
+
+    results = await create_audios(
+        service,
+        [
+            {
+                "audio_name": "雨声",
+                "language": "zh",
+                "audio_url": "https://cdn.example/a.mp3",
+                "origin_file_name": "rain.mp3",
+            },
+            {
+                "audio_name": "雨声二",
+                "language": "zh",
+                "audio_url": "https://cdn.example/b.mp3",
+                "origin_file_name": " rain.mp3 ",
+            },
+        ],
+    )
+
+    assert results[0]["ok"] is True
+    assert results[1]["ok"] is False
+    assert results[1]["id"] == ""
+    assert results[1]["message"] == "原文件名已存在：rain.mp3"
+    assert service.collection.insert_one.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_create_allows_blank_origin_file_name() -> None:
+    """空的原文件名不参与判重。"""
+    service = _bind(_writer())
+    service.collection.find_one = AsyncMock(return_value={"_id": ObjectId(), "origin_file_name": ""})
+    inserted = ObjectId()
+    service.collection.insert_one = AsyncMock(return_value=SimpleNamespace(inserted_id=inserted))
+
+    results = await create_audios(
+        service,
+        [
+            {
+                "audio_name": "雨声",
+                "language": "zh",
+                "audio_url": "https://cdn.example/a.mp3",
+                "origin_file_name": "  ",
+            }
+        ],
+    )
+
+    assert results[0]["ok"] is True
+    assert results[0]["id"] == str(inserted)
+    service.collection.find_one.assert_not_awaited()
 
 
 @pytest.mark.asyncio
