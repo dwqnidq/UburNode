@@ -386,7 +386,6 @@ class GenerationDataService:
         trigger_type: str = "",
         event_id: str = "",
         session_id: str = "",
-        demo_batch_id: str = "",
     ) -> dict:
         if scope and scope not in ("weekly", "daily", "realtime"):
             raise DataError("INVALID_ARGUMENT", "invalid_plan_scope")
@@ -468,36 +467,7 @@ class GenerationDataService:
                     manifest,
                 )
                 data["previous_blueprint"] = blueprint
-        if demo_batch_id:
-            from app.server.somni.facts.daily_demo import demo_evidence
-
-            if scope != "daily" or data.get("target_plan", {}).get("status") != "ok":
-                raise DataError("FAILED_PRECONDITION", "daily_demo_target_unavailable")
-            target = data["target_plan"]["value"]
-            revision = await self.store.load_plan_revision(
-                uid, target["plan_id"], target["version"], read_at
-            )
-            if (
-                not revision
-                or revision.get("snapshot_id") != target["snapshot_id"]
-                or not revision.get("device_id")
-            ):
-                raise DataError("FAILED_PRECONDITION", "daily_demo_target_revision_unavailable")
-            sources = await self.store.load_preference_sources(
-                uid, target_local_date, timezone_offset, demo_batch_id=demo_batch_id
-            )
-            data["preference_evidence"] = section(
-                demo_evidence(
-                    uid,
-                    target_local_date,
-                    timezone_offset,
-                    read_at,
-                    demo_batch_id,
-                    {**target, "device_id": revision["device_id"]},
-                    sources,
-                )
-            )
-        elif scope == "daily":
+        if scope == "daily":
             data["preference_evidence"] = await self._optional(
                 lambda: self._preference_evidence(
                     uid, target_local_date, timezone_offset, read_at, manifest

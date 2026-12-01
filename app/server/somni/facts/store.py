@@ -715,7 +715,7 @@ class FactsStore:
         return None
 
     async def load_preference_sources(
-        self, uid: str, end_local_date: str, timezone_offset: str, *, demo_batch_id: str = ""
+        self, uid: str, end_local_date: str, timezone_offset: str
     ) -> dict[str, list[dict]]:
         """Read a bounded learning window; reception times never restrict visibility.
 
@@ -733,21 +733,13 @@ class FactsStore:
         # Include the morning completing the last business night.
         upper = datetime.combine(end_date, datetime.min.time(), zone).astimezone(UTC)
         upper += timedelta(hours=18)
-        origin = (
-            {"data_origin": "daily_demo", "demo_batch_id": demo_batch_id}
-            if demo_batch_id
-            else {"data_origin": {"$ne": "daily_demo"}, "synthetic": {"$ne": True}}
-        )
-        operations = (
-            []
-            if demo_batch_id
-            else await self._read(
-                "operations",
-                {"uid": uid, "executed_at": {"$gte": lower, "$lt": upper}, **origin},
-                "uid op_id request_id device_id sn session_id plan_id plan_version phase "
-                "node_key resource_id origin method payload applied success executed_at",
-                [("executed_at", 1), ("_id", 1)],
-            )
+        origin = {"data_origin": {"$ne": "daily_demo"}, "synthetic": {"$ne": True}}
+        operations = await self._read(
+            "operations",
+            {"uid": uid, "executed_at": {"$gte": lower, "$lt": upper}, **origin},
+            "uid op_id request_id device_id sn session_id plan_id plan_version phase "
+            "node_key resource_id origin method payload applied success executed_at",
+            [("executed_at", 1), ("_id", 1)],
         )
         snapshots = await self._read(
             "snapshots",
@@ -766,8 +758,7 @@ class FactsStore:
             },
             "uid plan_id version snapshot_id content_hash base_plan_version "
             "edit_source editor_id created_at create_time phases status lifecycle apply_status "
-            "plan_start_local_date date timezone_offset source_op_id device_id "
-            "data_origin demo_batch_id demo_role",
+            "plan_start_local_date date timezone_offset source_op_id device_id",
             [("plan_id", 1), ("version", 1), ("_id", 1)],
         )
         # Sessions have no persisted uid in production. Authorization comes from
@@ -796,8 +787,7 @@ class FactsStore:
                 },
                 "uid session_id device_id sn plan_id plan_version started_at ended_at "
                 "state evidence_complete adopted_versions executed_nodes timezone "
-                "end_reason previewing total_nodes node_index phase phase_started_at "
-                "data_origin demo_batch_id",
+                "end_reason previewing total_nodes node_index phase phase_started_at",
                 [("started_at", 1), ("_id", 1)],
             )
         return {"operations": operations, "snapshots": snapshots, "sessions": sessions}

@@ -76,6 +76,26 @@ def test_real_storage_fields_prove_adopted_revision_without_persisted_uid():
     assert "uid" not in sessions[0]  # normalization never mutates source
 
 
+@pytest.mark.parametrize("same_tracks", [True, False])
+def test_normal_multitrack_phase_volume_needs_matching_adopted_tracks(same_tracks):
+    snapshots, sessions = stored_sources()
+    baseline, manual = [row["phases"][0]["nodes"][0]["sound"]["tracks"] for row in snapshots]
+    baseline.append({"audio_id": "b", "volume": 22})
+    manual.append({"audio_id": "b" if same_tracks else "replacement", "volume": 17})
+
+    phase_volume = aggregate(snapshots, sessions)["phase_volume"]
+
+    assert phase_volume["exposures"][0]["value"] == 20
+    observations = phase_volume["observations"]
+    if same_tracks:
+        assert len(observations) == 1
+        assert observations[0]["before"] == 30
+        assert observations[0]["after"] == observations[0]["final_value"] == 20
+        assert observations[0]["source_refs"] == ["snapshots:v1", "snapshots:v2", "sessions:s"]
+    else:
+        assert observations == []
+
+
 @pytest.mark.parametrize("apply_status", [None, "", "applied", "recorded"])
 @pytest.mark.parametrize("canonical", [False, True])
 def test_bionode_applied_snapshots_prove_exposure_and_manual_preference(apply_status, canonical):
@@ -116,7 +136,9 @@ def test_rejected_or_pending_applied_snapshots_never_prove_exposure(apply_status
                 created_at=snapshot["create_time"],
                 lifecycle="committed",
             )
-    assert aggregate(snapshots, sessions)["exposures"] == []
+    result = aggregate(snapshots, sessions)
+    assert result["exposures"] == []
+    assert "phase_volume" not in result
 
 
 @pytest.mark.parametrize("status", [1, 3, True, "2"])

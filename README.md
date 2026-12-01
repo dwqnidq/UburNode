@@ -480,7 +480,6 @@ Sleep-stage candidate cache namespaces are v4 to preserve the new projection; na
 keys include recall version, language and model identity. No migration, index rewrite or bulk cache
 clear is required. Hard enabled/stage/dislike validation and no-hot-accounting remain in force.
 
+### Somni 日更阶段音量取证
 
-### Somni 每日微调演示批次
-
-非生产环境中，受信任的 DeepHealth 可在 `GetPlanInputs(scope=daily)` 通过 gRPC metadata 提供 `x-somni-demo-batch` 与 `x-somni-demo-token`。服务从运行环境读取 `SOMNI_DAILY_DEMO_TOKEN`、`SOMNI_DAILY_DEMO_UIDS` 并校验。普通偏好证据查询排除演示与合成数据。预览只取授权用户该批次的五晚快照与会话，使用当天目标校验设备、节点和音轨，响应标记 `preview_only=true` 及 `persistable=false`。
+普通日更取证在已有的 `preference_evidence` 中返回 `phase_volume`。只有阶段的全部节点都有执行证据，才从完整快照读取阶段音量峰值。手调前后必须属于直接引用且已经采纳的版本，并且所有音轨身份一致，才能作为阶段音量变化的观测。
