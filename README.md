@@ -479,3 +479,8 @@ and English name to `audio_name_en` (field 9). No new language request field or 
 Sleep-stage candidate cache namespaces are v4 to preserve the new projection; natural-text vector
 keys include recall version, language and model identity. No migration, index rewrite or bulk cache
 clear is required. Hard enabled/stage/dislike validation and no-hot-accounting remain in force.
+
+
+### Somni 每日微调演示批次
+
+非生产环境中，受信任的 DeepHealth 可在 `GetPlanInputs(scope=daily)` 通过 gRPC metadata 提供 `x-somni-demo-batch` 与 `x-somni-demo-token`。服务从运行环境读取 `SOMNI_DAILY_DEMO_TOKEN`、`SOMNI_DAILY_DEMO_UIDS` 并校验。普通偏好证据查询排除演示与合成数据。预览只取授权用户该批次的五晚快照与会话，使用当天目标校验设备、节点和音轨，响应标记 `preview_only=true` 及 `persistable=false`。
