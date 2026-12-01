@@ -46,6 +46,39 @@ def _parameters(snapshot: dict) -> dict[tuple[str, str, str, str], float]:
     return result
 
 
+def _phase_volume_tracks(snapshot: dict, completed: set[tuple[str, str]]) -> dict:
+    """Read all audible tracks of a phase only when every node was executed."""
+    phases = {}
+    for phase in snapshot.get("phases", []):
+        name = phase.get("phase") or phase.get("name") or phase.get("type")
+        if name not in PHASES:
+            continue
+        tracks = {}
+        seen = set()
+        for index, node in enumerate(phase.get("nodes", [])):
+            key = str(node.get("node_type") or node.get("node_key") or index)
+            if (name, key) not in completed or key in seen:
+                break
+            seen.add(key)
+            sound = node.get("sound") or {}
+            if sound.get("enabled") is False:
+                continue
+            sound_tracks = sound.get("tracks", [])
+            if any(
+                not track.get("audio_id") or not number(track.get("volume"), "volume")
+                for track in sound_tracks
+            ):
+                break
+            for track_index, track in enumerate(sound_tracks):
+                tracks[key, node.get("node_id") or "", track_index, track["audio_id"]] = track[
+                    "volume"
+                ]
+        else:
+            if tracks:
+                phases[name] = tracks
+    return phases
+
+
 def merge_operation_bursts(rows: list[dict]) -> list[dict]:
     """Deduplicate retransmissions, then retain endpoints of bounded knob gestures."""
     unique = {}
@@ -225,6 +258,8 @@ def aggregate_preference_evidence(
     valid_sessions = {}
     exposures = []
     observations = []
+    phase_exposures = []
+    phase_observations = []
     ongoing = False
     for session in sessions:
         if session.get("uid") != uid:
@@ -278,14 +313,25 @@ def aggregate_preference_evidence(
             continue
         session, snapshot, night = context
         executed_nodes = session.get("executed_nodes")
+        completed = {
+            (item.get("phase"), str(item.get("node_key")))
+            for item in (executed_nodes if isinstance(executed_nodes, list) else [])
+            if isinstance(item, dict) and item.get("completed") is True
+        }
+        final_phase_tracks = _phase_volume_tracks(snapshot, completed)
+        for phase, tracks in final_phase_tracks.items():
+            phase_exposures.append(
+                {
+                    "night": night,
+                    "phase": phase,
+                    "parameter": "volume",
+                    "value": max(tracks.values()),
+                    "started_at_utc": timestamp(instant(session["started_at"])),
+                    "source_refs": [_ref(session, "sessions"), _ref(snapshot, "snapshots")],
+                }
+            )
         for key in _parameters(snapshot):
-            if not isinstance(executed_nodes, list) or not any(
-                item.get("phase") == key[0]
-                and str(item.get("node_key")) == key[1]
-                and item.get("completed") is True
-                for item in executed_nodes
-                if isinstance(item, dict)
-            ):
+            if key[:2] not in completed:
                 reasons.add("node_exposure_unverified")
                 continue
             phase, node, resource, parameter = key
@@ -342,6 +388,34 @@ def aggregate_preference_evidence(
                 for item in session.get("adopted_versions", [])
                 if isinstance(item, dict)
             )
+
+            # A stage-level scalar is only attributable to the revision that ran.
+            if adopted and final is snapshot:
+                for phase, before_tracks in _phase_volume_tracks(original, completed).items():
+                    after_tracks = final_phase_tracks.get(phase, {})
+                    if before_tracks.keys() != after_tracks.keys():
+                        continue
+                    before_max, after_max = max(before_tracks.values()), max(after_tracks.values())
+                    if before_max != after_max:
+                        phase_observations.append(
+                            {
+                                "night": night,
+                                "phase": phase,
+                                "parameter": "volume",
+                                "before": before_max,
+                                "after": after_max,
+                                "final_value": after_max,
+                                "intent": "manual",
+                                "applied": True,
+                                "occurred_at_utc": timestamp(created),
+                                "source": "snapshot",
+                                "source_refs": [
+                                    _ref(original, "snapshots"),
+                                    _ref(final, "snapshots"),
+                                    _ref(session, "sessions"),
+                                ],
+                            }
+                        )
 
             def node_ids(row):
                 return {
@@ -440,6 +514,17 @@ def aggregate_preference_evidence(
         "start_local_date": start.isoformat(),
         "observations": observations,
         "exposures": exposures,
+        **(
+            {
+                "phase_volume": {
+                    "schema_version": "somni_phase_volume_evidence.v1",
+                    "exposures": phase_exposures,
+                    "observations": phase_observations,
+                }
+            }
+            if phase_exposures
+            else {}
+        ),
         "operation_bursts": bursts,
         "deferred": ongoing,
         "missing_reasons": sorted(reasons),

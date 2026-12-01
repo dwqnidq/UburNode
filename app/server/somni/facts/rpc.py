@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
-import os
-import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -59,27 +56,6 @@ class GenerationDataRpc(rpc.GenerationDataServiceServicer):
 
     async def GetPlanInputs(self, request: Any, context: Any) -> pb.GetPlanInputsRes:
         async def call(service: GenerationDataService, payload: dict) -> dict:
-            metadata = list(context.invocation_metadata())
-            batches = [value for key, value in metadata if key == "x-somni-demo-batch"]
-            if batches:
-                tokens = [value for key, value in metadata if key == "x-somni-demo-token"]
-                token = os.getenv("SOMNI_DAILY_DEMO_TOKEN", "")
-                users = {u.strip() for u in os.getenv("SOMNI_DAILY_DEMO_UIDS", "").split(",")}
-                if (
-                    len(batches) != 1
-                    or not re.fullmatch(r"demo_[a-zA-Z0-9_-]{8,100}", batches[0])
-                    or payload.get("scope") != "daily"
-                ):
-                    raise DataError("INVALID_ARGUMENT", "daily_demo_invalid")
-                if (
-                    os.getenv("APP_ENV", "local").strip().lower() in {"prod", "production"}
-                    or payload["uid"] not in users
-                    or not token
-                    or len(tokens) != 1
-                    or not hmac.compare_digest(token.encode(), tokens[0].encode())
-                ):
-                    raise DataError("PERMISSION_DENIED", "daily_demo_not_authorized")
-                payload["demo_batch_id"] = batches[0]
             return await service.get_plan_inputs(**payload)
 
         return await self._invoke(request, context, pb.GetPlanInputsRes, call)
